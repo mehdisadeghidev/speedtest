@@ -4,7 +4,7 @@
 
 A self-hosted network speedtest for your homelab, built with Rust and Topcoat.
 
-[![CI](https://github.com/mehdisadeghidev/speedtest/actions/workflows/ci.yml/badge.svg)](https://github.com/mehdisadeghidev/speedtest/actions/workflows/ci.yml)
+[![Build and Publish](https://github.com/mehdisadeghidev/speedtest/actions/workflows/build.yml/badge.svg)](https://github.com/mehdisadeghidev/speedtest/actions/workflows/build.yml)
 [![Rust](https://img.shields.io/badge/Rust-1.99%2B-DEA584?logo=rust&logoColor=white)](https://www.rust-lang.org)
 [![Topcoat](https://img.shields.io/badge/UI-Topcoat%200.12-6E56CF)](https://github.com/tokio-rs/topcoat)
 [![Container](https://img.shields.io/badge/GHCR-speedtest-2496ED?logo=docker&logoColor=white)](https://github.com/mehdisadeghidev/speedtest/pkgs/container/speedtest)
@@ -71,8 +71,7 @@ against this server.
 
 Images are published to
 [`ghcr.io/mehdisadeghidev/speedtest`](https://github.com/mehdisadeghidev/speedtest/pkgs/container/speedtest)
-by `.github/workflows/ci.yml` on pushes to `main` and `v*` tags, and on manual
-dispatch.
+by the manually triggered **Build and Publish** workflow.
 
 ```sh
 docker run -d --name speedtest \
@@ -169,6 +168,6 @@ Build the container locally:
 docker build -f .deploy/Dockerfile -t speedtest .
 ```
 
-CI lives in `.github/workflows/ci.yml`. Pull requests and pushes run
-formatting, Clippy, and tests; pushes to `main`, `v*` tags, and manual runs also
-build and publish the image tagged `latest` and a short commit SHA.
+CI lives in `.github/workflows/build.yml` and only runs on manual
+`workflow_dispatch`. It runs formatting, Clippy, and tests, then builds and
+pushes the image tagged `latest` and a short commit SHA.

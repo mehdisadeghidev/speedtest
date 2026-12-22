@@ -17,53 +17,53 @@ pub fn page(cx: &Cx) -> impl View {
             <script src="/d3.min.js" defer=""></script>
             <script src="/app.js" defer=""></script>
         </head>
-        <body data-phase="download">
-            <div class="app">
+        <body data-state="loading">
+            <div class="wrap">
                 <header class="topbar">
-                    <div class="brand">"Speedtest"</div>
-                    <span class="topbar-title" id="page-title"></span>
-                    <button id="toggle" class="top-action" type="button">"Stop test"</button>
+                    <h1 class="title">"Speedtest"</h1>
+                    <button id="toggle" class="primary" type="button" disabled="">"Starting…"</button>
                 </header>
 
-                <main class="stage">
-                    <section class="live" id="live" aria-live="polite">
-                        <p class="phase" id="phase">"Starting…"</p>
-                        <p class="reading"><span id="reading-value">"0.00"</span><small id="reading-unit">"Mbps"</small></p>
-                        <div class="link-icon" aria-hidden="true">
-                            <svg viewBox="0 0 76 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
-                                <circle cx="12" cy="12" r="8.5"></circle>
-                                <path d="M3.5 12h17M12 3.5c2.8 2.6 2.8 14.4 0 17M12 3.5c-2.8 2.6-2.8 14.4 0 17"></path>
-                                <circle class="signal-dot dot-1" cx="30" cy="12" r="1.4" fill="currentColor" stroke="none"></circle>
-                                <circle class="signal-dot dot-2" cx="36" cy="12" r="1.4" fill="currentColor" stroke="none"></circle>
-                                <circle class="signal-dot dot-3" cx="42" cy="12" r="1.4" fill="currentColor" stroke="none"></circle>
-                                <rect x="51" y="5" width="18" height="11" rx="1.5"></rect>
-                                <path d="M47 19h26"></path>
-                            </svg>
+                <main>
+                    <section class="metrics" aria-label="Connection quality">
+                        <div class="metric">
+                            <span class="metric-label">"Latency"</span>
+                            <span class="metric-value"><b id="latency">"—"</b><small>"ms"</small></span>
+                        </div>
+                        <div class="metric">
+                            <span class="metric-label">"Jitter"</span>
+                            <span class="metric-value"><b id="jitter">"—"</b><small>"ms"</small></span>
+                        </div>
+                        <div class="metric">
+                            <span class="metric-label">"Packet loss"</span>
+                            <span class="metric-value"><b id="loss">"—"</b><small>"%"</small></span>
                         </div>
                     </section>
 
-                    <section class="result" id="result" hidden="">
-                        <div class="result-row result-download">
-                            <div class="result-track" aria-hidden="true"><i id="result-download-bar"></i></div>
-                            <span class="result-rate">
-                                <svg viewBox="0 0 14 14" aria-hidden="true"><path d="M7 2v10M3.2 8.2 7 12l3.8-3.8"></path></svg>
-                                <span id="result-download-rate">"—"</span>
-                            </span>
-                        </div>
-                        <div class="result-row result-upload">
-                            <div class="result-track" aria-hidden="true"><i id="result-upload-bar"></i></div>
-                            <span class="result-rate">
-                                <svg viewBox="0 0 14 14" aria-hidden="true"><path d="M7 12V2M3.2 5.8 7 2l3.8 3.8"></path></svg>
-                                <span id="result-upload-rate">"—"</span>
-                            </span>
-                        </div>
-                        <p class="result-ping">"Ping: "<span id="result-ping">"—"</span>" ms"</p>
+                    <section class="charts">
+                        <article class="chart-panel chart-download">
+                            <header class="chart-head">
+                                <span class="chart-name">"Download"</span>
+                                <span class="chart-value"><b id="download-value">"0.00"</b><small>"Mbps"</small></span>
+                            </header>
+                            <div class="chart-body">
+                                <svg id="download-chart" aria-hidden="true"></svg>
+                                <div class="chart-skeleton" aria-hidden="true"></div>
+                            </div>
+                        </article>
+
+                        <article class="chart-panel chart-upload">
+                            <header class="chart-head">
+                                <span class="chart-name">"Upload"</span>
+                                <span class="chart-value"><b id="upload-value">"0.00"</b><small>"Mbps"</small></span>
+                            </header>
+                            <div class="chart-body">
+                                <svg id="upload-chart" aria-hidden="true"></svg>
+                                <div class="chart-skeleton" aria-hidden="true"></div>
+                            </div>
+                        </article>
                     </section>
                 </main>
-
-                <div class="chart" id="chart" aria-hidden="true" hidden="">
-                    <svg id="chart-svg"></svg>
-                </div>
             </div>
         </body>
         </html>

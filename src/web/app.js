@@ -4,6 +4,7 @@ const MIB = 1024 * 1024;
 const PING_ROUNDS = 12;
 const PING_WARMUP = 2;
 const PROGRESS_INTERVAL_MS = 100;
+const LOADING_MS = 2000;
 
 // Aim each direction at a few seconds, then scale the next request to fit the
 // remaining time. Slow links stay small; fast links grow without user input.
@@ -15,29 +16,30 @@ const UPLOAD_SEED_BYTES = 4 * MIB;
 
 const els = {
     toggle: document.getElementById("toggle"),
-    pageTitle: document.getElementById("page-title"),
-    live: document.getElementById("live"),
-    phase: document.getElementById("phase"),
-    readingValue: document.getElementById("reading-value"),
-    readingUnit: document.getElementById("reading-unit"),
-    result: document.getElementById("result"),
-    resultDownloadBar: document.getElementById("result-download-bar"),
-    resultDownloadRate: document.getElementById("result-download-rate"),
-    resultUploadBar: document.getElementById("result-upload-bar"),
-    resultUploadRate: document.getElementById("result-upload-rate"),
-    resultPing: document.getElementById("result-ping"),
-    chart: document.getElementById("chart"),
+    latency: document.getElementById("latency"),
+    jitter: document.getElementById("jitter"),
+    loss: document.getElementById("loss"),
 };
 
 let running = false;
 let controller = null;
 let activeXhr = null;
 
-const chart = {
-    svg: null,
-    samples: [],
-    peak: 1,
-    visible: false,
+const charts = {
+    download: {
+        name: "download",
+        svg: null,
+        value: document.getElementById("download-value"),
+        samples: [],
+        peak: 1,
+    },
+    upload: {
+        name: "upload",
+        svg: null,
+        value: document.getElementById("upload-value"),
+        samples: [],
+        peak: 1,
+    },
 };
 
 function abortError() {
@@ -50,6 +52,10 @@ function clamp(value, min, max) {
 
 function fmtLatency(value) {
     return value < 10 ? value.toFixed(2) : value.toFixed(1);
+}
+
+function fmtLoss(value) {
+    return value === 0 ? "0" : value.toFixed(1);
 }
 
 function fmtMbps(value) {
@@ -67,68 +73,53 @@ function median(values) {
         : sorted[middle];
 }
 
-function setPhase(kind, label) {
-    document.body.dataset.phase = kind;
-    els.phase.textContent = label;
+function jitterOf(samples) {
+    if (samples.length < 2) return null;
+    let total = 0;
+    for (let i = 1; i < samples.length; i++) {
+        total += Math.abs(samples[i] - samples[i - 1]);
+    }
+    return total / (samples.length - 1);
 }
 
-function setReading(value, unit) {
-    els.readingValue.textContent = value;
-    els.readingUnit.textContent = unit;
+function setState(state) {
+    document.body.dataset.state = state;
 }
 
-function showLive(kind, label, value, unit) {
-    els.live.hidden = false;
-    els.result.hidden = true;
-    setPhase(kind, label);
-    setReading(value, unit);
+function setChartValue(chart, speed) {
+    chart.value.textContent = fmtMbps(speed);
 }
 
-function initChart() {
+function initCharts() {
     if (!globalThis.d3) {
         throw new Error("D3 failed to load");
     }
-    chart.svg = globalThis.d3.select("#chart-svg");
+    for (const chart of Object.values(charts)) {
+        chart.svg = globalThis.d3.select(`#${chart.name}-chart`);
+    }
     window.addEventListener("resize", () => {
-        if (chart.visible) renderChart();
+        for (const chart of Object.values(charts)) renderChart(chart);
     });
 }
 
-function startChart() {
-    chart.samples = [{ t: 0, speed: 0 }];
-    chart.peak = 1;
-    chart.visible = true;
-    els.chart.hidden = false;
-    renderChart();
-}
+function renderChart(chart) {
+    if (!chart.svg) return;
 
-function stopChart() {
-    chart.visible = false;
-    els.chart.hidden = true;
-}
-
-function recordChart(speed, elapsed) {
-    const value = Math.max(0, Number.isFinite(speed) ? speed : 0);
-    chart.samples.push({ t: Math.max(0, elapsed), speed: value });
-    chart.peak = Math.max(chart.peak, value);
-    renderChart();
-}
-
-function renderChart() {
-    if (!chart.svg || !chart.visible) return;
-
-    const box = els.chart.getBoundingClientRect();
+    const box = chart.svg.node().parentElement.getBoundingClientRect();
     const width = Math.max(1, box.width);
     const height = Math.max(1, box.height);
     const d3 = globalThis.d3;
 
-    chart.svg.attr("viewBox", `0 0 ${width} ${height}`).attr("preserveAspectRatio", "none");
+    chart.svg
+        .attr("viewBox", `0 0 ${width} ${height}`)
+        .attr("preserveAspectRatio", "none");
     chart.svg.selectAll("*").remove();
 
+    const gradientId = `grad-${chart.name}`;
     const gradient = chart.svg
         .append("defs")
         .append("linearGradient")
-        .attr("id", "chart-gradient")
+        .attr("id", gradientId)
         .attr("x1", "0")
         .attr("y1", "0")
         .attr("x2", "0")
@@ -136,19 +127,55 @@ function renderChart() {
     gradient.append("stop").attr("class", "chart-stop-top").attr("offset", "0%");
     gradient.append("stop").attr("class", "chart-stop-bottom").attr("offset", "100%");
 
-    const x = d3.scaleLinear().domain([0, TARGET_SECONDS]).range([0, width]).clamp(true);
-    const y = d3.scaleLinear().domain([0, chart.peak]).range([height * 0.08, height * 0.76]).clamp(true);
+    const x = d3
+        .scaleLinear()
+        .domain([0, TARGET_SECONDS])
+        .range([0, width])
+        .clamp(true);
+    const y = d3
+        .scaleLinear()
+        .domain([0, Math.max(1, chart.peak)])
+        .range([height - 6, 8])
+        .clamp(true);
     const points = chart.samples.length ? chart.samples : [{ t: 0, speed: 0 }];
+
     const area = d3
         .area()
         .x((d) => x(d.t))
         .y0(height)
-        .y1((d) => height - y(d.speed))
+        .y1((d) => y(d.speed))
         .curve(d3.curveMonotoneX);
-    chart.svg.append("path").attr("class", "chart-area").attr("d", area(points));
+    const line = d3
+        .line()
+        .x((d) => x(d.t))
+        .y((d) => y(d.speed))
+        .curve(d3.curveMonotoneX);
+
+    chart.svg
+        .append("path")
+        .attr("class", "chart-area")
+        .attr("fill", `url(#${gradientId})`)
+        .attr("d", area(points));
+    chart.svg.append("path").attr("class", "chart-line").attr("d", line(points));
+}
+
+function resetChart(chart) {
+    chart.samples = [{ t: 0, speed: 0 }];
+    chart.peak = 1;
+    setChartValue(chart, 0);
+    renderChart(chart);
+}
+
+function updateChart(chart, speed, elapsed) {
+    const value = Math.max(0, Number.isFinite(speed) ? speed : 0);
+    chart.samples.push({ t: Math.max(0, elapsed), speed: value });
+    chart.peak = Math.max(chart.peak, value);
+    setChartValue(chart, value);
+    renderChart(chart);
 }
 
 function setBusy(busy) {
+    els.toggle.disabled = false;
     els.toggle.textContent = busy ? "Stop test" : "Start test";
 }
 
@@ -171,28 +198,55 @@ function delayed(ms, signal) {
 }
 
 async function measurePing(signal) {
-    showLive("ping", "Ping", "0.00", "ms");
-    stopChart();
+    setState("ping");
+
     const samples = [];
+    let attempts = 0;
+    let losses = 0;
+
+    const publish = () => {
+        const latency = samples.length ? median(samples) : null;
+        const jitter = jitterOf(samples);
+        const loss = attempts ? (losses / attempts) * 100 : 0;
+        els.latency.textContent = latency === null ? "—" : fmtLatency(latency);
+        els.jitter.textContent = jitter === null ? "—" : fmtLatency(jitter);
+        els.loss.textContent = fmtLoss(loss);
+    };
 
     for (let i = 1; i <= PING_ROUNDS; i++) {
         const started = performance.now();
-        const response = await fetch(`/api/ping?r=${Math.random()}`, {
-            cache: "no-store",
-            signal,
-        });
-        await response.arrayBuffer();
-        const rtt = performance.now() - started;
-        if (!response.ok) {
-            throw new Error(`ping failed (${response.status})`);
+        try {
+            const response = await fetch(`/api/ping?r=${Math.random()}`, {
+                cache: "no-store",
+                signal,
+            });
+            await response.arrayBuffer();
+            if (!response.ok) {
+                throw new Error(`ping failed (${response.status})`);
+            }
+        } catch (error) {
+            if (error?.name === "AbortError") throw error;
+            if (i > PING_WARMUP) {
+                attempts++;
+                losses++;
+                publish();
+            }
+            continue;
         }
+
         if (i > PING_WARMUP) {
-            samples.push(rtt);
-            setReading(fmtLatency(median(samples)), "ms");
+            attempts++;
+            samples.push(performance.now() - started);
+            publish();
         }
     }
 
-    return median(samples);
+    publish();
+    return {
+        latency: samples.length ? median(samples) : null,
+        jitter: jitterOf(samples),
+        loss: attempts ? (losses / attempts) * 100 : 0,
+    };
 }
 
 function nextChunkSize(bytesPerSecond, elapsedSeconds) {
@@ -201,8 +255,8 @@ function nextChunkSize(bytesPerSecond, elapsedSeconds) {
 }
 
 async function measureDownload(signal) {
-    showLive("download", "Download", "0.00", "Mbps");
-    startChart();
+    setState("download");
+    resetChart(charts.download);
 
     const started = performance.now();
     let total = 0;
@@ -228,8 +282,7 @@ async function measureDownload(signal) {
             const elapsed = (now - started) / 1000;
             if (now - lastUpdate >= PROGRESS_INTERVAL_MS) {
                 const mbps = elapsed > 0 ? (total * 8) / elapsed / 1e6 : 0;
-                setReading(fmtMbps(mbps), "Mbps");
-                recordChart(mbps, elapsed);
+                updateChart(charts.download, mbps, elapsed);
                 lastUpdate = now;
             }
         }
@@ -237,8 +290,7 @@ async function measureDownload(signal) {
         const now = performance.now();
         const elapsed = (now - started) / 1000;
         const mbps = elapsed > 0 ? (total * 8) / elapsed / 1e6 : 0;
-        setReading(fmtMbps(mbps), "Mbps");
-        recordChart(mbps, elapsed);
+        updateChart(charts.download, mbps, elapsed);
         lastUpdate = now;
 
         if (elapsed >= TARGET_SECONDS) break;
@@ -251,7 +303,9 @@ async function measureDownload(signal) {
     }
 
     const elapsed = (performance.now() - started) / 1000;
-    return elapsed > 0 ? (total * 8) / elapsed / 1e6 : 0;
+    const result = elapsed > 0 ? (total * 8) / elapsed / 1e6 : 0;
+    setChartValue(charts.download, result);
+    return result;
 }
 
 function randomBytes(size) {
@@ -333,8 +387,8 @@ function uploadChunk(payload, signal, onProgress) {
 }
 
 async function measureUpload(signal) {
-    showLive("upload", "Upload", "0.00", "Mbps");
-    startChart();
+    setState("upload");
+    resetChart(charts.upload);
     await delayed(20, signal);
     const seed = randomBytes(UPLOAD_SEED_BYTES);
 
@@ -352,8 +406,7 @@ async function measureUpload(signal) {
             const elapsed = (now - started) / 1000;
             const transferred = total + loaded;
             const mbps = elapsed > 0 ? (transferred * 8) / elapsed / 1e6 : 0;
-            setReading(fmtMbps(mbps), "Mbps");
-            recordChart(mbps, elapsed);
+            updateChart(charts.upload, mbps, elapsed);
             lastUpdate = now;
         });
 
@@ -361,8 +414,7 @@ async function measureUpload(signal) {
         const now = performance.now();
         const elapsed = (now - started) / 1000;
         const mbps = elapsed > 0 ? (total * 8) / elapsed / 1e6 : 0;
-        setReading(fmtMbps(mbps), "Mbps");
-        recordChart(mbps, elapsed);
+        updateChart(charts.upload, mbps, elapsed);
         lastUpdate = now;
 
         if (elapsed >= TARGET_SECONDS) break;
@@ -375,29 +427,23 @@ async function measureUpload(signal) {
     }
 
     const elapsed = (performance.now() - started) / 1000;
-    return elapsed > 0 ? (total * 8) / elapsed / 1e6 : 0;
+    const result = elapsed > 0 ? (total * 8) / elapsed / 1e6 : 0;
+    setChartValue(charts.upload, result);
+    return result;
 }
 
 function showResult(ping, download, upload) {
-    stopChart();
-    els.live.hidden = true;
-    els.pageTitle.textContent = "Test Result";
+    setState("complete");
+
+    setChartValue(charts.download, download);
+    setChartValue(charts.upload, upload);
+    els.latency.textContent =
+        ping.latency === null ? "—" : fmtLatency(ping.latency);
+    els.jitter.textContent = ping.jitter === null ? "—" : fmtLatency(ping.jitter);
+    els.loss.textContent = fmtLoss(ping.loss);
+
+    els.toggle.disabled = false;
     els.toggle.textContent = "Test again";
-    document.body.dataset.phase = "complete";
-
-    const peak = Math.max(download, upload, 0.0001);
-    els.resultDownloadRate.textContent = `${fmtMbps(download)} Mbps`;
-    els.resultUploadRate.textContent = `${fmtMbps(upload)} Mbps`;
-    els.resultPing.textContent = fmtLatency(ping);
-
-    els.resultDownloadBar.style.width = "0%";
-    els.resultUploadBar.style.width = "0%";
-    els.result.hidden = false;
-
-    requestAnimationFrame(() => {
-        els.resultDownloadBar.style.width = `${clamp((download / peak) * 100, 0, 100)}%`;
-        els.resultUploadBar.style.width = `${clamp((upload / peak) * 100, 0, 100)}%`;
-    });
 }
 
 async function run() {
@@ -406,8 +452,11 @@ async function run() {
     controller = new AbortController();
     activeXhr = null;
 
-    els.result.hidden = true;
-    els.pageTitle.textContent = "";
+    resetChart(charts.download);
+    resetChart(charts.upload);
+    els.latency.textContent = "—";
+    els.jitter.textContent = "—";
+    els.loss.textContent = "—";
     setBusy(true);
 
     try {
@@ -416,15 +465,13 @@ async function run() {
         const upload = await measureUpload(controller.signal);
         showResult(ping, download, upload);
     } catch (error) {
-        stopChart();
         if (error?.name === "AbortError") {
-            showLive("stopped", "Stopped", "—", "");
+            setState("stopped");
         } else {
             console.error(error);
-            showLive("error", "Test failed", "—", "");
+            setState("error");
         }
-        els.pageTitle.textContent = "";
-        els.toggle.textContent = "Start test";
+        setBusy(false);
     } finally {
         running = false;
         controller = null;
@@ -432,7 +479,7 @@ async function run() {
     }
 }
 
-initChart();
+initCharts();
 els.toggle.addEventListener("click", () => {
     if (running) {
         controller?.abort();
@@ -442,5 +489,5 @@ els.toggle.addEventListener("click", () => {
     }
 });
 
-// The reference experience starts measuring as soon as the page opens.
-run();
+// Show the loading skeleton briefly before measuring.
+setTimeout(run, LOADING_MS);

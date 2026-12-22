@@ -14,17 +14,18 @@ A self-hosted network speedtest for your homelab, built with Rust and Topcoat.
 Speedtest measures latency, download, and upload between client devices and your
 homelab server. One Rust binary serves the server-rendered UI and the measurement
 API with embedded vanilla JavaScript, adaptive transfer sizing, and no disk
-writes. Open the page from a phone, laptop, or TV browser and it starts testing
-automatically.
+writes. Open the page from a phone, laptop, or TV browser; it shows a short
+loading skeleton, then starts testing automatically.
 
 <div align="center">
-  <img src="docs/screenshot.png" alt="Speedtest result view with download and upload rates and ping" width="820">
+  <img src="docs/screenshot.png" alt="Speedtest result view with download and upload charts, latency, jitter, and packet loss" width="820">
 </div>
 
 ## Features
 
 - **Ping** — median round trip of 12 probes (`GET /api/ping`), with two warm-up
-  requests dropped from the calculation.
+  requests dropped from the calculation, plus jitter and packet loss from the
+  same probes.
 - **Download** — streams incompressible random bytes generated on the fly and
   computes Mbps over the full transfer.
 - **Upload** — posts random chunks that the server streams, counts, and
@@ -33,12 +34,13 @@ automatically.
   request is a 512 KiB probe, then each next request scales to the measured
   speed, so slow links stay small and fast links get enough data for a stable
   result.
-- **Live progress view** — shows the active phase, current throughput, a live
-  D3 throughput chart with a soft gradient, and animated dots between the globe
-  and laptop that reverse for uploads.
+- **Live progress view** — side-by-side D3 charts for download and upload with
+  current Mbps readings, plus a metrics grid for latency, jitter, and packet
+  loss.
+- **Loading state** — a skeleton holds the layout for two seconds before the
+  first test starts.
 - **Stop and retry** — stopping cancels in-flight fetch/XHR transfers; `Test
   again` reruns the whole sequence.
-- **Results view** — download and upload Mbps bars plus Ping in milliseconds.
 - **Polished UI** — responsive layout, light/dark color schemes, and no
   frontend build step.
 - **Low overhead** — one binary, streaming transfers in both directions,
@@ -111,18 +113,16 @@ location /api/ {
 
 ## Using the UI
 
-- Opening the page starts a test automatically: Ping, then Download, then
-  Upload.
-- The active phase appears above a large live Mbps reading with animated
-  globe-to-laptop dots. During Download the dots flow toward the laptop; during
-  Upload they flow in reverse.
-- The live chart draws throughput over the five-second target window using the
-  phase color (blue for download, purple for upload).
-- Click **Stop test** in the top-right to abort the running test; the page shows
-  **Stopped** and changes the action to **Start test**.
-- When the test completes, the page shows **Test Result** with Download and
-  Upload bars, rates, and `Ping: X ms`.
-- Click **Test again** to run another test.
+- Opening the page shows a loading skeleton for two seconds, then starts a
+  test automatically: Ping, then Download, then Upload.
+- Download and Upload charts sit side by side, each drawing throughput over the
+  five-second target window with its own color and current Mbps reading.
+- Latency, jitter, and packet loss update during the ping phase above the
+  charts.
+- Click **Stop test** in the top-right to abort the running test; the action
+  changes to **Start test**.
+- When the test completes, the charts keep their final traces and the button
+  becomes **Test again**.
 
 ## HTTP endpoints
 
